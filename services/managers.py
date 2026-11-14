@@ -1,5 +1,6 @@
 import core.models as core_models
 from django.db import models
+from django.db.models import Q
 from core import utils
 
 
@@ -28,7 +29,20 @@ class AppointmentManager(models.Manager):
         ).distinct()
 
 
-class ServiceManager(models.Manager):
+class ServiceQuerySet(models.QuerySet):
+
+    def search(self, text: str):
+        """Cada palabra debe aparecer en el nombre o la descripción, sin importar tildes ni orden."""
+        query = Q()
+        for term in utils.search_terms(text):
+            query &= (
+                Q(name__unaccent__icontains=term) |
+                Q(description__unaccent__icontains=term)
+            )
+        return self.filter(query)
+
+
+class ServiceManager(models.Manager.from_queryset(ServiceQuerySet)):
     """
     Manager for the Service model.
     """

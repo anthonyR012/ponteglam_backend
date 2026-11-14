@@ -878,20 +878,26 @@ class ListServices(viewsets.ModelViewSet):
 
         additional_filters = {}
 
+        # La búsqueda por texto es global: tiene prioridad sobre la categoría.
+        if search:
+            category = None
+            hq_name_query = Q()
+            for term in utils.search_terms(search):
+                hq_name_query &= Q(name__unaccent__icontains=term)
+            queries = queries & Q(
+                hq_name_query |
+                Q(headquarter_service__service__in=models.Service.objects.search(
+                    search
+                ).values('id'))
+            )
+
         if category:
             queries = queries & Q(
                 headquarter_service__service__service_category=category
             )
 
-        if search:
-            queries = queries & Q(
-                Q(name__icontains=search) |
-                Q(headquarter_service__service__name__icontains=search) |
-                Q(headquarter_service__service__description__icontains=search)
-            )
-
         if rating:
-            queries = queries & Q(rating__gte=rating)
+            queries = queries & Q(headquarter_service__rating__gte=rating)
 
         if only_home_service == 'true':
             queries = queries & Q(
@@ -941,6 +947,7 @@ class ListServices(viewsets.ModelViewSet):
             'request': request,
             'category': category,
             'search': search,
+            'rating': rating,
             'only_available': only_available,
             'additional_filters': additional_filters,
         }

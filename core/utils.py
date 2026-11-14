@@ -1,5 +1,6 @@
 # Python Standard Library
 import datetime
+import unicodedata
 import zoneinfo
 
 # Third-party Libraries
@@ -11,6 +12,24 @@ from rest_framework.pagination import PageNumberPagination
 
 class CustomPagination(PageNumberPagination):
     page_size = 15
+
+
+def strip_accents(text: str) -> str:
+    normalized = unicodedata.normalize('NFKD', text)
+    return ''.join(c for c in normalized if not unicodedata.combining(c))
+
+
+def search_terms(text: str) -> list[str]:
+    return text.split() if text else []
+
+
+def matches_all_terms(value: str, text: str) -> bool:
+    """Equivalente en Python de ServiceQuerySet.search para un solo campo."""
+    haystack = strip_accents(value or '').lower()
+    return all(
+        strip_accents(term).lower() in haystack
+        for term in search_terms(text)
+    )
 
 
 def calculate_km_between_two_points(initial_point: tuple, target_point: tuple):

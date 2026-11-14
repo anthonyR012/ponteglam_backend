@@ -62,25 +62,28 @@ def _headquarter_schedules(headquarter_id, weekday: int) -> list:
 
 
 def _worker_schedules(worker, weekday: int, headquarter_id, cache: dict) -> list:
-    """Horario del trabajador; si no tiene propio, el de su sede; si no, 8am–5pm."""
+    """
+    Horario del trabajador para el día. Si configuró su semana, un día sin horario
+    es día libre; si no configuró nada, se usa el de su sede y, en último caso, 8am–5pm.
+    """
     key = (worker.id, weekday)
     if key in cache:
         return cache[key]
 
-    schedules = list(
-        WorkerAvailability.objects.filter(
-            worker=worker, weekday=weekday
-        ).values_list('start_time', 'end_time')
+    own_week = list(
+        WorkerAvailability.objects.filter(worker=worker)
+        .values_list('weekday', 'start_time', 'end_time')
     )
+    if own_week:
+        cache[key] = [(start, end) for day, start, end in own_week if day == weekday]
+        return cache[key]
 
-    if not schedules:
-        target_hq_id = headquarter_id
-        if not target_hq_id:
-            hq_worker = HeadquarterWorker.objects.filter(worker=worker).first()
-            target_hq_id = hq_worker.headquarter_id if hq_worker else None
-        if target_hq_id:
-            schedules = _headquarter_schedules(target_hq_id, weekday)
+    target_hq_id = headquarter_id
+    if not target_hq_id:
+        hq_worker = HeadquarterWorker.objects.filter(worker=worker).first()
+        target_hq_id = hq_worker.headquarter_id if hq_worker else None
 
+    schedules = _headquarter_schedules(target_hq_id, weekday) if target_hq_id else []
     cache[key] = schedules or DEFAULT_SCHEDULE
     return cache[key]
 

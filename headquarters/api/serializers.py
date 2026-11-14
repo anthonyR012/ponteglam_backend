@@ -1,12 +1,12 @@
 import logging
 import re
 
-from django.db.models import Q
 from django.utils.html import strip_tags
 from rest_framework import serializers
 
 from headquarters import models
 from companies.api.serializers import CompanyBasicSerializer, sanitize_text
+from core import utils
 from services.api.serializers import ServiceSerializer
 from services.models import Service
 
@@ -154,8 +154,12 @@ class HeadquarterWithServicesSerializer(serializers.ModelSerializer):
         category = self.context.get('category')
         additional_filters = self.context.get('additional_filters')
         search = self.context.get('search')
+        rating = self.context.get('rating')
 
-        services = obj.headquarter_service.values_list('service', flat=True)
+        hq_services = obj.headquarter_service.all()
+        if rating:
+            hq_services = hq_services.filter(rating__gte=rating)
+        services = hq_services.values_list('service', flat=True)
 
         filters = {
             'id__in': services
@@ -164,7 +168,8 @@ class HeadquarterWithServicesSerializer(serializers.ModelSerializer):
         if additional_filters:
             filters.update(additional_filters)
 
-        if category:
+        # La búsqueda por texto es global: tiene prioridad sobre la categoría.
+        if category and not search:
             filters['service_category__pk'] = category
 
         if self.context.get('only_available'):
@@ -173,10 +178,8 @@ class HeadquarterWithServicesSerializer(serializers.ModelSerializer):
         services_qs = Service.objects.filter(**filters)
 
         # Si la búsqueda coincide con el nombre de la sede se muestran todos sus servicios.
-        if search and search.lower() not in obj.name.lower():
-            services_qs = services_qs.filter(
-                Q(name__icontains=search) | Q(description__icontains=search)
-            )
+        if search and not utils.matches_all_terms(obj.name, search):
+            services_qs = services_qs.search(search)
 
         serialized_services = ServiceSerializer(
             services_qs.distinct(),
