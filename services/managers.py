@@ -6,6 +6,9 @@ from core import utils
 
 class ServiceCategoryManager(models.Manager):
 
+    def active(self):
+        return self.get_queryset().filter(state__code='active')
+
     def with_available_services(self):
         """Categorías con al menos un servicio visible para los clientes."""
         prefix = 'service_category__'

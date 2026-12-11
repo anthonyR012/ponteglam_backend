@@ -814,7 +814,7 @@ class ConfirmCashAppointment(viewsets.ViewSet):
             appointment=appointment,
             previous_state=previous_status,
             new_state=models.Appointment.STATUS_ACTIVE,
-            change_reason='Pago en efectivo confirmado por el proveedor',
+            change_reason='Cita en efectivo confirmada por el proveedor',
             created_by_user_id=request.user.id
         )
 
@@ -989,7 +989,7 @@ class ListCategoriesServices(viewsets.ModelViewSet):
 
     def list(self, request: Request, *args, **kwargs):
         if request.query_params.get('include_empty') == 'true':
-            categories = models.ServiceCategory.objects.all()
+            categories = models.ServiceCategory.objects.active()
         else:
             categories = models.ServiceCategory.objects.with_available_services()
         serializer = self.serializer_class(
