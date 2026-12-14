@@ -5,6 +5,7 @@ File for the API views of the services application
 # Python Standard Library
 from datetime import timedelta
 import decimal
+import logging
 
 # Third-party Libraries
 from django.core.cache import cache
@@ -39,6 +40,8 @@ from services.api.serializers import CreateServiceSerializer
 from headquarters.models import HeadquarterWorker
 from notifications.tasks import _create_in_app_notification
 from core.permissions import get_owned_object, get_user_object, not_found_response
+
+logger = logging.getLogger(__name__)
 
 
 class CreateService(viewsets.ViewSet):
@@ -545,6 +548,12 @@ class CreateAppointment(viewsets.ViewSet):
                 valid_addons.append(link.addon)
                 final_price += link.addon.price
 
+        if not Worker.objects.select_for_update().filter(pk=worker_id).exists():
+            return Response(
+                {'detail': 'Trabajador no encontrado.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
         overlap = models.AppointmentService.objects.filter(
             worker_id=worker_id,
             start_time__lt=end_time,
@@ -622,18 +631,6 @@ class CreateAppointment(viewsets.ViewSet):
                     created_by_user_id=request.user.id,
                 )
 
-        try:
-            _schedule_appointment_notifications(
-                appointment=appointment,
-                service=service,
-                start_time=start_time,
-                end_time=end_time,
-                client_user_id=request.user.id,
-            )
-        except Exception as e:
-            # Si Redis falla las tareas programadas fallan, pero el in-app ya fue guardado
-            print(f"Error al programar notificaciones (Redis): {str(e)}")
-
         # Create Traceability entry
         models.TraceabilityAppointment.objects.create(
             appointment=appointment,
@@ -643,6 +640,16 @@ class CreateAppointment(viewsets.ViewSet):
             created_by_user_id=request.user.id
         )
 
+        transaction.on_commit(
+            lambda: _schedule_notifications_safely(
+                appointment=appointment,
+                service=service,
+                start_time=start_time,
+                end_time=end_time,
+                client_user_id=request.user.id,
+            )
+        )
+
         return Response(
             {
                 'appointment_id': appointment.id,
@@ -650,6 +657,13 @@ class CreateAppointment(viewsets.ViewSet):
             },
             status=status.HTTP_201_CREATED
         )
+
+
+def _schedule_notifications_safely(**kwargs):
+    try:
+        _schedule_appointment_notifications(**kwargs)
+    except Exception:
+        logger.exception('Error al programar notificaciones de la cita')
 
 
 def _schedule_appointment_notifications(
@@ -752,7 +766,7 @@ def _schedule_time_based_tasks(
 
 
 class ConfirmCashAppointment(viewsets.ViewSet):
-    """Permite al trabajador confirmar el pago en efectivo de una cita pendiente."""
+    """Permite al trabajador confirmar una cita en efectivo pendiente o registrar el efectivo recibido."""
 
     authentication_classes = [TokenAuthentication]
     permission_classes = [IsAuthenticated]
@@ -783,33 +797,22 @@ class ConfirmCashAppointment(viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        if appointment.status in (
+            models.Appointment.STATUS_ACTIVE,
+            models.Appointment.STATUS_COMPLETED,
+        ):
+            return self._register_cash_received(request, appointment)
+
         if appointment.status != models.Appointment.STATUS_PENDING:
             return Response(
-                {'error': 'Solo se pueden confirmar citas en estado pendiente.'},
+                {'error': 'No se puede confirmar una cita cancelada.'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        category, _ = core_models.Category.objects.get_or_create(
-            code='status_appointment',
-            defaults={
-                'description': 'Categoría para los diferentes estados de las citas',
-                'created_by_user_id': request.user.id
-            }
-        )
-        active_type, _ = core_models.Type.objects.get_or_create(
-            code='active', category_type=category,
-            defaults={
-                'description': 'Activa',
-                'created_by_user_id': request.user.id
-            }
-        )
-
         previous_status = appointment.status
         appointment.status = models.Appointment.STATUS_ACTIVE
-        appointment.state = active_type
         appointment.save()
 
-        # Create Traceability entry
         models.TraceabilityAppointment.objects.create(
             appointment=appointment,
             previous_state=previous_status,
@@ -835,7 +838,31 @@ class ConfirmCashAppointment(viewsets.ViewSet):
             )
 
         serializer = serializers.AppointmentDetailSerializer(
-            appointment, context={'request': request}
+            appointment, context={'request': request, 'as_supplier': True}
+        )
+        return Response({'success': serializer.data}, status=status.HTTP_200_OK)
+
+    @transaction.atomic
+    def _register_cash_received(self, request: Request, appointment):
+        if not appointment.cash_received():
+            transaction_models.Transaction.objects.create(
+                appointment=appointment,
+                type=transaction_models.Transaction.TYPE_PAYMENT,
+                amount=appointment.price,
+                status='completed',
+                metadata={'method': models.Appointment.PAYMENT_CASH},
+                created_by_user_id=request.user.id,
+            )
+            models.TraceabilityAppointment.objects.create(
+                appointment=appointment,
+                previous_state=appointment.status,
+                new_state=appointment.status,
+                change_reason='Pago en efectivo recibido',
+                created_by_user_id=request.user.id,
+            )
+
+        serializer = serializers.AppointmentDetailSerializer(
+            appointment, context={'request': request, 'as_supplier': True}
         )
         return Response({'success': serializer.data}, status=status.HTTP_200_OK)
 

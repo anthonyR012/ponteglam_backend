@@ -455,6 +455,8 @@ class AppointmentListSerializer(serializers.ModelSerializer):
         many=True, read_only=True
     )
     can_cancel = serializers.SerializerMethodField()
+    cash_received = serializers.SerializerMethodField()
+    can_confirm_cash = serializers.SerializerMethodField()
     can_reschedule = serializers.SerializerMethodField()
     reschedule_message = serializers.SerializerMethodField()
 
@@ -465,23 +467,27 @@ class AppointmentListSerializer(serializers.ModelSerializer):
             'cancellation_reason', 'refund_pending', 'state_description',
             'payment_method', 'is_home_service', 'home_address',
             'appointment_services', 'addons', 'traceability', 'can_cancel', 'can_reschedule', 'reschedule_message',
+            'cash_received', 'can_confirm_cash',
         ]
 
     def get_state_description(self, obj):
-        if obj.status == models.Appointment.STATUS_ACTIVE:
-            from django.utils import timezone
-            now = timezone.now()
-            first_service = obj.appointment_service.first()
-            if first_service and first_service.start_time and first_service.end_time:
-                if first_service.start_time <= now <= first_service.end_time:
-                    return 'En curso'
-        return obj.state.description if obj.state else None
+        return obj.status_description()
 
     def get_can_cancel(self, obj):
-        return obj.status in [
-            models.Appointment.STATUS_PENDING,
-            models.Appointment.STATUS_ACTIVE,
-        ]
+        return (
+            not self.context.get('as_supplier', False)
+            and obj.client_can_cancel()
+        )
+
+    def get_cash_received(self, obj):
+        return obj.cash_received()
+
+    def get_can_confirm_cash(self, obj):
+        request = self.context.get('request')
+        return (
+            self.context.get('as_supplier', False)
+            and obj.can_confirm_cash(getattr(request, 'user', None))
+        )
 
     def get_can_reschedule(self, obj):
         return obj.reschedule_block_reason(
@@ -505,6 +511,8 @@ class AppointmentDetailSerializer(serializers.ModelSerializer):
     )
     state_description = serializers.SerializerMethodField()
     can_cancel = serializers.SerializerMethodField()
+    cash_received = serializers.SerializerMethodField()
+    can_confirm_cash = serializers.SerializerMethodField()
     can_reschedule = serializers.SerializerMethodField()
     can_review = serializers.SerializerMethodField()
     reschedule_message = serializers.SerializerMethodField()
@@ -529,23 +537,27 @@ class AppointmentDetailSerializer(serializers.ModelSerializer):
             'state_description', 'can_cancel', 'can_reschedule', 'can_review',
             'reschedule_message', 'cancellation_fee_info', 'payment_method', 'is_home_service', 'home_address',
             'appointment_services', 'addons', 'traceability',
+            'cash_received', 'can_confirm_cash',
         ]
 
     def get_state_description(self, obj):
-        if obj.status == models.Appointment.STATUS_ACTIVE:
-            from django.utils import timezone
-            now = timezone.now()
-            first_service = obj.appointment_service.first()
-            if first_service and first_service.start_time and first_service.end_time:
-                if first_service.start_time <= now <= first_service.end_time:
-                    return 'En curso'
-        return obj.state.description if obj.state else None
+        return obj.status_description()
 
     def get_can_cancel(self, obj):
-        return obj.status in [
-            models.Appointment.STATUS_PENDING,
-            models.Appointment.STATUS_ACTIVE,
-        ]
+        return (
+            not self.context.get('as_supplier', False)
+            and obj.client_can_cancel()
+        )
+
+    def get_cash_received(self, obj):
+        return obj.cash_received()
+
+    def get_can_confirm_cash(self, obj):
+        request = self.context.get('request')
+        return (
+            self.context.get('as_supplier', False)
+            and obj.can_confirm_cash(getattr(request, 'user', None))
+        )
 
     def get_cancellation_fee_info(self, obj):
         if obj.status == models.Appointment.STATUS_CANCELLED:

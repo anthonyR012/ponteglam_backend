@@ -203,6 +203,42 @@ class Appointment(MixinAudit):
 
         return None
 
+    def status_description(self):
+        """Texto de estado para mostrar, derivado de `status` (fuente de verdad)."""
+        if self.status == self.STATUS_ACTIVE:
+            first_service = self.appointment_service.first()
+            if (
+                first_service
+                and first_service.start_time
+                and first_service.end_time
+                and first_service.start_time <= timezone.now() <= first_service.end_time
+            ):
+                return 'En curso'
+        if self.status == self.STATUS_PENDING and self.payment_method == self.PAYMENT_CASH:
+            return 'Pendiente por confirmar'
+        return self.get_status_display()
+
+    def client_can_cancel(self):
+        return self.status in (self.STATUS_PENDING, self.STATUS_ACTIVE)
+
+    def cash_received(self):
+        return self.transactions.filter(
+            type='payment', status='completed'
+        ).exists()
+
+    def is_assigned_to(self, user):
+        return bool(user and user.is_authenticated) and self.appointment_service.filter(
+            worker__user=user
+        ).exists()
+
+    def can_confirm_cash(self, user):
+        return (
+            self.payment_method == self.PAYMENT_CASH
+            and self.status in (self.STATUS_ACTIVE, self.STATUS_COMPLETED)
+            and not self.cash_received()
+            and self.is_assigned_to(user)
+        )
+
 
 class AppointmentService(MixinAudit):
 

@@ -35,13 +35,31 @@ class ListUserNotifications(viewsets.ModelViewSet):
             serializer = self.get_serializer(
                 page, many=True, context={'request': request}
             )
-            # Solo marca como leídas las notificaciones de la página actual,
-            # no todo el queryset.
-            tasks.mark_notifications_as_read.delay([n.id for n in page])
+            if request.query_params.get('mark_read', '1') != '0':
+                tasks.mark_notifications_as_read.delay([n.id for n in page])
             return self.get_paginated_response(serializer.data)
 
         serializer = self.get_serializer(queryset, many=True)
         return Response({'success': serializer.data}, status=status.HTTP_200_OK)
+
+
+class MarkNotificationsAsRead(viewsets.ViewSet):
+    """Marca como leídas las notificaciones del usuario indicadas por id."""
+
+    authentication_classes = [TokenAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def create(self, request: Request, *args, **kwargs):
+        serializer = serializers.MarkNotificationsReadSerializer(
+            data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+        updated = models.UserNotification.objects.mark_as_read(
+            request.user, serializer.validated_data['ids']
+        )
+        return Response(
+            {'success': {'updated': updated}}, status=status.HTTP_200_OK
+        )
 
 
 class SendPushNotificationsViewSet(viewsets.ViewSet):
@@ -134,7 +152,7 @@ class RegisterDeviceViewSet(viewsets.ViewSet):
         FCMDevice.objects.filter(
             user=request.user,
             registration_id=registration_id,
-        ).update(active=False)
+        ).delete()
 
         return Response(
             {'success': 'Device deregistered'},

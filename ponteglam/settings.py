@@ -237,6 +237,10 @@ CELERY_ENABLE_UTC = True
 # Las tareas ETA son ACK'd del broker solo DESPUÉS de ejecutarse.
 # Sin esto, si el worker se reinicia antes de que llegue el ETA, la tarea se pierde.
 CELERY_TASK_ACKS_LATE = True
+
+# Con acks_late y Redis, una tarea ETA no confirmada se re-entrega al superar este tiempo.
+# Debe ser mayor que la antelación máxima con la que se reserva una cita.
+CELERY_BROKER_TRANSPORT_OPTIONS = {'visibility_timeout': 60 * 60 * 24 * 31}
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 
 # Serialización explícita para evitar errores silenciosos.
@@ -254,6 +258,10 @@ CELERY_BEAT_SCHEDULE = {
     'clean-stale-device-tokens-weekly': {
         'task': 'notifications.tasks.clean_stale_tokens',
         'schedule': 604800,  # 7 days in seconds
+    },
+    'complete-overdue-appointments': {
+        'task': 'notifications.tasks.complete_overdue_appointments',
+        'schedule': 300,
     },
     'cleanup-mobile-logs-monthly': {
         'task': 'core.tasks.cleanup_mobile_logs',

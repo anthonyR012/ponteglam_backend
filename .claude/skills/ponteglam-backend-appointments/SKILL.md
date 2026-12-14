@@ -20,7 +20,7 @@ listado nuevo para clientes debe respetarlas.
 - `Appointment`: `status` (CharField, **fuente de verdad**), `payment_method` (`card`/`cash`),
   `price`, `user` (cliente), `reschedule_count`, `cancellation_fee`, `cancellation_fee_level`,
   `refund_pending`, `is_home_service` + `home_address`, `confirmation_in`, `remember_in`.
-  El FK `state` (a `core.Type`) es legado: se llena al crear, pero no se usa para decidir nada.
+  El FK `state` (a `core.Type`) es legado: se llena al crear y no se usa para decidir nada. `state_description` se deriva de `status` con `Appointment.status_description()`.
 - `AppointmentService`: `service`, `worker`, `start_time`, `end_time` (UTC). Hoy una cita tiene un solo servicio; el código usa `.first()`.
 - `AppointmentAddon` (app `addons`): guarda `price_at_booking` y `duration_at_booking`.
 - `TraceabilityAppointment`: **cada cambio de estado crea una fila** (`previous_state`, `new_state`, `change_reason`, `metadata`). El app la muestra como línea de tiempo.

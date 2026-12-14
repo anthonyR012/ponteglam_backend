@@ -11,6 +11,11 @@ router.register(r'list-user-notifications',
                 basename='user-notifications')
 
 
+router.register(r'mark-as-read',
+                views.MarkNotificationsAsRead,
+                basename='mark-as-read')
+
+
 router.register(r'send-user-app-notifications',
                 views.SendAppNotificationsViewSet,
                 basename='send-app-notifications')

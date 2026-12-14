@@ -577,6 +577,16 @@ def auto_complete_appointment(appointment_id: int):
 
 
 @shared_task
+def complete_overdue_appointments():
+    """Completa las citas activas cuyo horario ya terminó y cuya tarea programada no se ejecutó."""
+    completed = 0
+    for appointment_id in Appointment.objects.overdue_active().values_list('id', flat=True):
+        auto_complete_appointment(appointment_id)
+        completed += 1
+    return f"Overdue appointments processed: {completed}"
+
+
+@shared_task
 def notify_appointment_cancelled(appointment_id: int, cancelled_by_user_id: int):
     """
     Notifica a la contraparte que la cita ha sido cancelada.

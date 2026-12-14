@@ -14,6 +14,14 @@ class RegisterFcmTokenSerializer(serializers.Serializer):
         return value
 
 
+class MarkNotificationsReadSerializer(serializers.Serializer):
+    ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        allow_empty=False,
+        max_length=100,
+    )
+
+
 class NotificationSerializer(serializers.ModelSerializer):
 
     class Meta:

@@ -1,6 +1,7 @@
 import core.models as core_models
 from django.db import models
 from django.db.models import Q
+from django.utils import timezone
 from core import utils
 
 
@@ -29,6 +30,13 @@ class AppointmentManager(models.Manager):
         """Citas de servicios creados por el proveedor."""
         return self.get_queryset().filter(
             appointment_service__service__created_by_user_id=user.pk
+        ).distinct()
+
+    def overdue_active(self):
+        """Citas activas cuyo servicio ya terminó y siguen sin completarse."""
+        return self.get_queryset().filter(
+            status='active',
+            appointment_service__end_time__lt=timezone.now(),
         ).distinct()
 
 

@@ -24,6 +24,11 @@ class UserNotificationManager(models.Manager):
             company_id=company_id,
         )
 
+    def mark_as_read(self, user, ids):
+        return self.filter(user=user, id__in=ids, is_read=False).update(
+            is_read=True, read_at=timezone.now()
+        )
+
     def unread_count(self, user, recipient_type, company_id=None):
         qs = self.filter(user=user, is_read=False, recipient_type=recipient_type)
         if company_id:
