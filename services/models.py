@@ -129,6 +129,14 @@ class Appointment(MixinAudit):
         (STATUS_COMPLETED, 'Completada'),
     ]
 
+    CANCELLED_BY_CLIENT = 'client'
+    CANCELLED_BY_SUPPLIER = 'supplier'
+
+    CANCELLED_BY_CHOICES = [
+        (CANCELLED_BY_CLIENT, 'Cliente'),
+        (CANCELLED_BY_SUPPLIER, 'Proveedor'),
+    ]
+
     PAYMENT_CARD = 'card'
     PAYMENT_CASH = 'cash'
 
@@ -147,6 +155,11 @@ class Appointment(MixinAudit):
         max_length=10, choices=PAYMENT_METHOD_CHOICES, default=PAYMENT_CARD
     )
     cancellation_reason = models.TextField(null=True, blank=True)
+    cancelled_by = models.CharField(
+        max_length=10, choices=CANCELLED_BY_CHOICES, null=True, blank=True
+    )
+    cancelled_by_user_id = models.PositiveIntegerField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
     refund_pending = models.BooleanField(default=False)
     cancellation_fee = models.DecimalField(
         max_digits=10, decimal_places=2, default=0.0
@@ -178,6 +191,9 @@ class Appointment(MixinAudit):
     )
 
     objects = AppointmentManager()
+
+    SUPPLIER_CANCEL_MIN_REASON = 5
+    SUPPLIER_CANCEL_MAX_REASON = 500
 
     MAX_RESCHEDULES = 1
     RESCHEDULE_MIN_NOTICE = timedelta(hours=10)
@@ -230,6 +246,47 @@ class Appointment(MixinAudit):
         return bool(user and user.is_authenticated) and self.appointment_service.filter(
             worker__user=user
         ).exists()
+
+    def company(self):
+        """Empresa del servicio de la cita (por la sede), o None."""
+        first_service = self.appointment_service.select_related('service').first()
+        if not first_service:
+            return None
+        hq_service = first_service.service.headquarter_service.select_related(
+            'headquarter__company'
+        ).first()
+        return hq_service.headquarter.company if hq_service else None
+
+    def is_company_owner(self, user):
+        """True si `user` creó la empresa a la que pertenece el servicio de la cita."""
+        if not (user and user.is_authenticated):
+            return False
+        company = self.company()
+        return bool(company and company.created_by_user_id == user.pk)
+
+    def is_supplier_party(self, user):
+        """Dueño de la empresa o trabajador asignado con usuario propio."""
+        return self.is_company_owner(user) or self.is_assigned_to(user)
+
+    def supplier_cancel_block_reason(self, user):
+        """
+        Motivo por el que `user` no puede cancelar como proveedor, o None si puede.
+        Pueden: el dueño de la empresa y el trabajador asignado con usuario propio.
+        Solo citas pending/active que aún no empezaron.
+        """
+        if not self.is_supplier_party(user):
+            return 'No tienes permiso para cancelar esta cita.'
+        if self.status not in (self.STATUS_PENDING, self.STATUS_ACTIVE):
+            return 'Solo puedes cancelar citas pendientes o activas.'
+        first_service = self.appointment_service.first()
+        if not first_service or not first_service.start_time:
+            return 'No se encontró el servicio de la cita.'
+        if first_service.start_time <= timezone.now():
+            return 'No puedes cancelar una cita que ya empezó.'
+        return None
+
+    def supplier_can_cancel(self, user):
+        return self.supplier_cancel_block_reason(user) is None
 
     def can_confirm_cash(self, user):
         return (

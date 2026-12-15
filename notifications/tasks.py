@@ -586,10 +586,34 @@ def complete_overdue_appointments():
     return f"Overdue appointments processed: {completed}"
 
 
+def _supplier_side_recipients(appointment, app_service):
+    """
+    Destinatarios del lado proveedor de una cita: el dueño de la empresa y el
+    trabajador asignado con usuario propio (sin repetir). Devuelve
+    (company_id, [user_id, ...]); company_id permite guardar la notificación
+    como `supplier` para que aparezca en la bandeja del proveedor.
+    """
+    company = appointment.company()
+    user_ids = []
+    if company and company.created_by_user_id:
+        user_ids.append(company.created_by_user_id)
+    worker_user_id = app_service.worker.user_id if app_service.worker else None
+    if worker_user_id and worker_user_id not in user_ids:
+        user_ids.append(worker_user_id)
+    return (company.id if company else None), user_ids
+
+
 @shared_task
-def notify_appointment_cancelled(appointment_id: int, cancelled_by_user_id: int):
+def notify_appointment_cancelled(
+    appointment_id: int, cancelled_by_user_id: int,
+    by_supplier: bool = None, reason: str = None,
+):
     """
     Notifica a la contraparte que la cita ha sido cancelada.
+    - Cancela el proveedor: se avisa al cliente con el motivo (recipient user).
+    - Cancela el cliente: se avisa al lado proveedor (recipient supplier).
+    `by_supplier=None` mantiene la inferencia anterior (quien cancela es el cliente
+    si coincide con el dueño de la cita).
     """
     appointment = Appointment.objects.filter(id=appointment_id).first()
     if not appointment:
@@ -600,35 +624,44 @@ def notify_appointment_cancelled(appointment_id: int, cancelled_by_user_id: int)
         return f"No service found for appointment {appointment_id}"
 
     service_name = app_service.service.name
-    
-    # Determinar destinatario (si el cliente cancela, notifica al worker y viceversa)
-    is_client = (cancelled_by_user_id == appointment.user_id)
-    recipient_user_id = app_service.worker.user_id if is_client else appointment.user_id
-    
-    if not recipient_user_id:
-        return "No recipient found."
+
+    if by_supplier is None:
+        by_supplier = (cancelled_by_user_id != appointment.user_id)
+
+    if by_supplier:
+        if not appointment.user_id:
+            return "No recipient found."
+        title = "Cita cancelada por el establecimiento ❌"
+        body = f"El establecimiento canceló tu cita de **{service_name}**."
+        if reason:
+            body += f" Motivo: {reason}"
+        payload = {'action': 'history', 'appointment_id': str(appointment_id)}
+        _create_in_app_notification(
+            title=title, body=body, user_id=appointment.user_id, go_to='history',
+            created_by_user_id=cancelled_by_user_id, data=payload,
+        )
+        _send_push_to_user(
+            user_id=appointment.user_id, title=title, body=body, data=payload
+        )
+        return f"Cancellation notification sent to client {appointment.user_id}"
 
     title = "Cita Cancelada ❌"
-    body = (
-        f"La cita para **{service_name}** ha sido cancelada."
-    )
-    
+    body = f"La cita para **{service_name}** ha sido cancelada."
     payload = {
-        'action': 'history',
+        'action': 'supplier_appointments',
         'appointment_id': str(appointment_id),
     }
-
-    _create_in_app_notification(
-        title=title,
-        body=body,
-        user_id=recipient_user_id,
-        go_to='history',
-        created_by_user_id=cancelled_by_user_id,
-        data=payload
-    )
-    _send_push_to_user(user_id=recipient_user_id, title=title, body=body, data=payload)
-    
-    return f"Cancellation notification sent to user {recipient_user_id}"
+    company_id, recipients = _supplier_side_recipients(appointment, app_service)
+    if not recipients:
+        return "No recipient found."
+    for user_id in recipients:
+        _create_in_app_notification(
+            title=title, body=body, user_id=user_id, go_to='supplier_appointments',
+            created_by_user_id=cancelled_by_user_id, company_id=company_id,
+            data=payload,
+        )
+        _send_push_to_user(user_id=user_id, title=title, body=body, data=payload)
+    return f"Cancellation notification sent to supplier side {recipients}"
 
 
 @shared_task
@@ -649,11 +682,16 @@ def notify_appointment_rescheduled(
 
     service_name = app_service.service.name
     
-    # Determinar destinatario
+    # Determinar destinatario(s): si reagenda el cliente, el lado proveedor
+    # (dueño y trabajador, como `supplier` con company_id); si no, el cliente.
     is_client = (rescheduled_by_user_id == appointment.user_id)
-    recipient_user_id = app_service.worker.user_id if is_client else appointment.user_id
-    
-    if not recipient_user_id:
+    if is_client:
+        company_id, recipients = _supplier_side_recipients(appointment, app_service)
+    else:
+        company_id = None
+        recipients = [appointment.user_id] if appointment.user_id else []
+
+    if not recipients:
         return "No recipient found."
 
     title = "Cita Reprogramada 🕒"
@@ -679,14 +717,16 @@ def notify_appointment_rescheduled(
         'appointment_id': str(appointment_id),
     }
 
-    _create_in_app_notification(
-        title=title,
-        body=body,
-        user_id=recipient_user_id,
-        go_to=go_to,
-        created_by_user_id=rescheduled_by_user_id,
-        data=payload
-    )
-    _send_push_to_user(user_id=recipient_user_id, title=title, body=body, data=payload)
-    
-    return f"Reschedule notification sent to user {recipient_user_id}"
+    for recipient_user_id in recipients:
+        _create_in_app_notification(
+            title=title,
+            body=body,
+            user_id=recipient_user_id,
+            go_to=go_to,
+            created_by_user_id=rescheduled_by_user_id,
+            company_id=company_id,
+            data=payload
+        )
+        _send_push_to_user(user_id=recipient_user_id, title=title, body=body, data=payload)
+
+    return f"Reschedule notification sent to users {recipients}"

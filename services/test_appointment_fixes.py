@@ -88,7 +88,8 @@ class CanCancelTests(TestCase):
     def _data(self, serializer_cls, context):
         return serializer_cls(self.appointment, context=context).data
 
-    def test_client_can_cancel_supplier_cannot(self):
+    def test_client_can_cancel_supplier_needs_a_user(self):
+        # Como proveedor, sin usuario autenticado en el contexto no se ofrece cancelar.
         from services.api.serializers import (
             AppointmentDetailSerializer, AppointmentListSerializer,
         )
@@ -96,7 +97,9 @@ class CanCancelTests(TestCase):
             self.assertTrue(self._data(cls, {})['can_cancel'])
             self.assertFalse(self._data(cls, {'as_supplier': True})['can_cancel'])
 
-    def test_supplier_list_endpoint_hides_cancel(self):
+    def test_supplier_list_endpoint_offers_cancel_to_authorized_supplier(self):
+        # Antes (hallazgo 3) el proveedor nunca veía Cancelar; ahora lo ve si es el
+        # trabajador asignado o el dueño y la cita aún no empezó.
         client = APIClient()
         client.force_authenticate(self.worker_user)
         response = client.get(
@@ -106,7 +109,7 @@ class CanCancelTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         rows = response.json()['success']
         self.assertEqual(len(rows), 1)
-        self.assertFalse(rows[0]['can_cancel'])
+        self.assertTrue(rows[0]['can_cancel'])
 
     def test_client_list_endpoint_keeps_cancel(self):
         client = APIClient()

@@ -49,6 +49,10 @@ router.register(
     r'cancel-appointment', views.CancelAppointment, basename='cancel-appointment'
 )
 router.register(
+    r'supplier-cancel-appointment', views.SupplierCancelAppointment,
+    basename='supplier-cancel-appointment'
+)
+router.register(
     r'reschedule-appointment', views.RescheduleAppointment,
     basename='reschedule-appointment'
 )

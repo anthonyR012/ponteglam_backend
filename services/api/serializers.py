@@ -464,7 +464,7 @@ class AppointmentListSerializer(serializers.ModelSerializer):
         model = models.Appointment
         fields = [
             'id', 'status', 'price', 'confirmation_in', 'remember_in',
-            'cancellation_reason', 'refund_pending', 'state_description',
+            'cancellation_reason', 'cancelled_by', 'refund_pending', 'state_description',
             'payment_method', 'is_home_service', 'home_address',
             'appointment_services', 'addons', 'traceability', 'can_cancel', 'can_reschedule', 'reschedule_message',
             'cash_received', 'can_confirm_cash',
@@ -474,10 +474,10 @@ class AppointmentListSerializer(serializers.ModelSerializer):
         return obj.status_description()
 
     def get_can_cancel(self, obj):
-        return (
-            not self.context.get('as_supplier', False)
-            and obj.client_can_cancel()
-        )
+        if self.context.get('as_supplier', False):
+            request = self.context.get('request')
+            return obj.supplier_can_cancel(getattr(request, 'user', None))
+        return obj.client_can_cancel()
 
     def get_cash_received(self, obj):
         return obj.cash_received()
@@ -533,7 +533,7 @@ class AppointmentDetailSerializer(serializers.ModelSerializer):
         model = models.Appointment
         fields = [
             'id', 'status', 'price', 'confirmation_in', 'remember_in',
-            'cancellation_reason', 'refund_pending',
+            'cancellation_reason', 'cancelled_by', 'refund_pending',
             'state_description', 'can_cancel', 'can_reschedule', 'can_review',
             'reschedule_message', 'cancellation_fee_info', 'payment_method', 'is_home_service', 'home_address',
             'appointment_services', 'addons', 'traceability',
@@ -544,10 +544,10 @@ class AppointmentDetailSerializer(serializers.ModelSerializer):
         return obj.status_description()
 
     def get_can_cancel(self, obj):
-        return (
-            not self.context.get('as_supplier', False)
-            and obj.client_can_cancel()
-        )
+        if self.context.get('as_supplier', False):
+            request = self.context.get('request')
+            return obj.supplier_can_cancel(getattr(request, 'user', None))
+        return obj.client_can_cancel()
 
     def get_cash_received(self, obj):
         return obj.cash_received()
@@ -567,7 +567,11 @@ class AppointmentDetailSerializer(serializers.ModelSerializer):
                 'penalty_pct': None,
                 'refund_to_party': float(obj.price) - float(obj.cancellation_fee),
                 'is_projected': False,
-                'message': f"Multa aplicada: ${int(obj.cancellation_fee):,}".replace(',', '.')
+                'message': (
+                    'Cancelada por el establecimiento. Sin multa para ti.'
+                    if obj.cancelled_by == models.Appointment.CANCELLED_BY_SUPPLIER
+                    else f"Multa aplicada: ${int(obj.cancellation_fee):,}".replace(',', '.')
+                ),
             }
 
         if obj.status not in [

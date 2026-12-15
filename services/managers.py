@@ -32,6 +32,17 @@ class AppointmentManager(models.Manager):
             appointment_service__service__created_by_user_id=user.pk
         ).distinct()
 
+    def cancelled_by_supplier(self, company_id=None):
+        """Citas canceladas por el proveedor (opcionalmente de una empresa), para consulta y conteo."""
+        queryset = self.get_queryset().filter(
+            status='cancelled', cancelled_by='supplier'
+        )
+        if company_id is not None:
+            queryset = queryset.filter(
+                appointment_service__service__headquarter_service__headquarter__company_id=company_id
+            ).distinct()
+        return queryset
+
     def overdue_active(self):
         """Citas activas cuyo servicio ya terminó y siguen sin completarse."""
         return self.get_queryset().filter(

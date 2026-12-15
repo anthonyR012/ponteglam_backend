@@ -1151,10 +1151,17 @@ class CancelAppointment(viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        reason = request.data.get('reason', '')
+        reason = (
+            request.data.get('reason')
+            or request.data.get('cancellation_reason')
+            or ''
+        )
         previous_status = appointment.status
         appointment.status = models.Appointment.STATUS_CANCELLED
         appointment.cancellation_reason = reason
+        appointment.cancelled_by = models.Appointment.CANCELLED_BY_CLIENT
+        appointment.cancelled_by_user_id = request.user.id
+        appointment.cancelled_at = timezone.now()
 
         # Calculate cancellation fee based on requirements doc
         app_service = appointment.appointment_service.first()
@@ -1272,6 +1279,134 @@ class CancelAppointment(viewsets.ViewSet):
             appointment, context={'request': request}
         )
         return Response({'success': serializer.data}, status=status.HTTP_200_OK)
+
+
+def _supplier_cancel_refunds(appointment, user_id, reason):
+    """
+    Dinero de una cancelación hecha por el proveedor: sin multa para el cliente.
+    - Tarjeta: devolución total pendiente (igual que la cancelación del cliente).
+    - Efectivo con pago ya recibido: devolución pendiente por ese monto.
+    - Efectivo sin pago registrado: sin movimiento.
+    No se toca ninguna billetera.
+    """
+    transaction_models.Fee.objects.create(
+        appointment=appointment,
+        penalty_pct=0.0,
+        fee_amount=0,
+        platform_commission=0,
+        refund_to_party=appointment.price,
+        fee_level='none',
+        created_by_user_id=user_id,
+    )
+
+    refund_amount = None
+    method = appointment.payment_method
+    if method == models.Appointment.PAYMENT_CARD:
+        refund_amount = appointment.price
+    else:
+        payment = appointment.transactions.filter(
+            type=transaction_models.Transaction.TYPE_PAYMENT, status='completed'
+        ).first()
+        if payment:
+            refund_amount = payment.amount
+
+    if refund_amount:
+        transaction_models.Transaction.objects.create(
+            appointment=appointment,
+            type=transaction_models.Transaction.TYPE_DEVOLUTION,
+            amount=refund_amount,
+            status='pending',
+            metadata={'method': method, 'reason': 'cancelled_by_supplier'},
+            created_by_user_id=user_id,
+        )
+        appointment.refund_pending = True
+
+
+class SupplierCancelAppointment(viewsets.ViewSet):
+    """
+    Cancela una cita de un servicio propio. Pueden hacerlo el dueño de la
+    empresa y el trabajador asignado (con usuario propio). No hay multa para
+    el cliente; el motivo es obligatorio y se le muestra.
+    """
+
+    authentication_classes = [TokenAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def partial_update(self, request: Request, pk=None, *args, **kwargs):
+        min_len = models.Appointment.SUPPLIER_CANCEL_MIN_REASON
+        max_len = models.Appointment.SUPPLIER_CANCEL_MAX_REASON
+
+        with transaction.atomic():
+            appointment = models.Appointment.objects.select_for_update().filter(
+                pk=pk
+            ).first()
+            if not appointment or not appointment.is_supplier_party(request.user):
+                return not_found_response('Cita no encontrada.')
+
+            reason = (
+                request.data.get('reason')
+                or request.data.get('cancellation_reason')
+                or ''
+            )
+            reason = reason.strip() if isinstance(reason, str) else ''
+            if len(reason) < min_len or len(reason) > max_len:
+                return Response(
+                    {'error': (
+                        f'El motivo es obligatorio: entre {min_len} y '
+                        f'{max_len} caracteres.'
+                    )},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            block_reason = appointment.supplier_cancel_block_reason(request.user)
+            if block_reason:
+                return Response(
+                    {'error': block_reason}, status=status.HTTP_400_BAD_REQUEST
+                )
+
+            previous_status = appointment.status
+            appointment.status = models.Appointment.STATUS_CANCELLED
+            appointment.cancellation_reason = reason
+            appointment.cancellation_fee = 0
+            appointment.cancellation_fee_level = 'none'
+            appointment.cancelled_by = models.Appointment.CANCELLED_BY_SUPPLIER
+            appointment.cancelled_by_user_id = request.user.id
+            appointment.cancelled_at = timezone.now()
+
+            _supplier_cancel_refunds(appointment, request.user.id, reason)
+            appointment.save()
+
+            models.TraceabilityAppointment.objects.create(
+                appointment=appointment,
+                previous_state=previous_status,
+                new_state=models.Appointment.STATUS_CANCELLED,
+                change_reason=f'Cancelada por el proveedor: {reason}',
+                metadata={'cancelled_by': 'supplier'},
+                created_by_user_id=request.user.id,
+            )
+
+            transaction.on_commit(lambda: _notify_supplier_cancellation(
+                appointment.id, request.user.id, reason
+            ))
+
+        serializer = serializers.AppointmentDetailSerializer(
+            appointment, context={'request': request, 'as_supplier': True}
+        )
+        return Response({'success': serializer.data}, status=status.HTTP_200_OK)
+
+
+def _notify_supplier_cancellation(appointment_id, user_id, reason):
+    try:
+        notification_tasks.notify_appointment_cancelled.delay(
+            appointment_id=appointment_id,
+            cancelled_by_user_id=user_id,
+            by_supplier=True,
+            reason=reason,
+        )
+    except Exception:
+        logger.exception(
+            'No se pudo encolar el aviso de cancelación de la cita %s', appointment_id
+        )
 
 
 RESCHEDULE_MIN_LEAD = timedelta(minutes=5)
