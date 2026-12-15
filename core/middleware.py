@@ -43,9 +43,13 @@ class DataSanitizationMiddleware:
         if not request.POST:
             return
         mutable = request.POST.copy()
-        for key in mutable:
+        for key in list(mutable.keys()):
             if key not in SENSITIVE_FIELDS:
-                mutable[key] = self._clean(mutable[key])
+                # setlist conserva todos los valores de una clave repetida
+                # (p. ej. 'amenities'); mutable[key] = ... dejaba solo el último.
+                mutable.setlist(
+                    key, [self._clean(v) for v in mutable.getlist(key)]
+                )
         request.POST = mutable
 
     def _sanitize_json(self, request):

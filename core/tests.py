@@ -167,3 +167,31 @@ class CreateMobileAppLogViewTest(APITestCase):
         # Verifica que el usuario creador sea el usuario autenticado
         for log in MobileAppLog.objects.all():
             self.assertEqual(log.created_by_user_id, self.user.pk)
+
+
+class DataSanitizationMiddlewareTest(APITestCase):
+    """Los campos repetidos de un POST multipart no deben perder valores."""
+
+    def _run(self, data):
+        from django.test import RequestFactory
+        from core.middleware import DataSanitizationMiddleware
+
+        capturado = {}
+
+        def get_response(request):
+            capturado['post'] = request.POST
+            from django.http import HttpResponse
+            return HttpResponse()
+
+        request = RequestFactory().post('/x', data)
+        DataSanitizationMiddleware(get_response)(request)
+        return capturado['post']
+
+    def test_conserva_todos_los_valores_de_un_campo_repetido(self):
+        post = self._run({'amenities': ['1', '2', '3'], 'name': 'Corte'})
+        self.assertEqual(post.getlist('amenities'), ['1', '2', '3'])
+        self.assertEqual(post.get('name'), 'Corte')
+
+    def test_sigue_limpiando_html_en_cada_valor(self):
+        post = self._run({'tags': ['<b>uno</b>', 'dos']})
+        self.assertEqual(post.getlist('tags'), ['uno', 'dos'])
