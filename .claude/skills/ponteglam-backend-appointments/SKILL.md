@@ -69,10 +69,9 @@ Usar siempre las constantes, nunca strings sueltos.
 ## Otras transiciones
 
 - `UpdateAppointmentStatus`: solo el **worker asignado** puede cambiar el estado, con valores validados.
-- `ConfirmCashAppointment`: el trabajador confirma que recibió el efectivo.
+- `ConfirmCashAppointment`: el trabajador confirma una cita en efectivo **pendiente** (pasa a `active`). La app no registra ni confirma el cobro del efectivo: lo recibe el local, no la plataforma (no hay `cash_received` ni `can_confirm_cash`).
 - `auto_complete_appointment`: además de completar, pide calificación al cliente
-  (`prompt_rating`), pide confirmar efectivo si `payment_method == cash` y elimina el
-  `WorkerService` marcado `is_pending_removal` cuando era su última cita.
+  (`prompt_rating`) y elimina el `WorkerService` marcado `is_pending_removal` cuando era su última cita.
 
 ## Billetera (`transactions`)
 

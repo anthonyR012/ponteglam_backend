@@ -516,38 +516,6 @@ def auto_complete_appointment(appointment_id: int):
             )
             _send_push_to_user(user_id=appointment.user_id, title=title, body=body, data=payload)
 
-    # 2. Notificación de pago en efectivo
-    if appointment.payment_method == Appointment.PAYMENT_CASH:
-        app_service_cash = AppointmentService.objects.filter(
-            appointment_id=appointment_id
-        ).select_related('worker__user').first()
-
-        if app_service_cash and app_service_cash.worker and app_service_cash.worker.user_id:
-            worker_user_id = app_service_cash.worker.user_id
-            title = "Confirma el pago en efectivo 💵"
-            body = "El servicio ha finalizado. Confirma que recibiste el pago del cliente."
-            payload = {
-                'action': 'confirm_cash',
-                'appointment_id': str(appointment_id),
-            }
-            # Obtener company_id para el trabajador
-            company_id = None
-            hq_worker = app_service_cash.worker.headquarter_worker.first()
-            if hq_worker and hq_worker.headquarter:
-                company_id = hq_worker.headquarter.company_id
-
-            if not _already_notified(worker_user_id, appointment_id, title):
-                _create_in_app_notification(
-                    title=title,
-                    body=body,
-                    user_id=worker_user_id,
-                    go_to='supplier_appointments',
-                    created_by_user_id=worker_user_id,
-                    company_id=company_id,
-                    data=payload
-                )
-                _send_push_to_user(user_id=worker_user_id, title=title, body=body, data=payload)
-
     # 3. Lógica de desvinculación diferida (Delayed Unlink)
     app_service = AppointmentService.objects.filter(
         appointment_id=appointment_id

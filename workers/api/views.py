@@ -316,6 +316,38 @@ class StaffManagementViewSet(viewsets.ViewSet):
         serializer = serializers.StaffMemberSerializer(workers, many=True, context={'request': request})
         return Response({'success': serializer.data}, status=status.HTTP_200_OK)
 
+    @action(detail=True, methods=['get'], url_path='appointments')
+    def appointments(self, request, pk=None):
+        """Cita en curso y próximas citas del trabajador, para el proveedor."""
+        worker = models.Worker.objects.filter(pk=pk).first()
+        if not worker:
+            return not_found_response('Trabajador no encontrado.')
+
+        hq_link = HeadquarterWorker.objects.filter(worker=worker).first()
+        if not hq_link or not verify_headquarter_ownership(hq_link.headquarter_id, request.user):
+            return ownership_denied_response(
+                'No tienes permiso para ver las citas de este trabajador.'
+            )
+
+        now = timezone.now()
+        in_progress, upcoming = [], []
+        for item in AppointmentService.objects.open_for_worker(worker):
+            is_running = (
+                item.appointment.status == 'active' and item.start_time <= now
+            )
+            (in_progress if is_running else upcoming).append(item)
+
+        serializer_class = serializers.WorkerAppointmentSerializer
+        return Response(
+            {
+                'success': {
+                    'in_progress': serializer_class(in_progress, many=True).data,
+                    'upcoming': serializer_class(upcoming[:50], many=True).data,
+                }
+            },
+            status=status.HTTP_200_OK
+        )
+
     @action(detail=False, methods=['post'], url_path='onboard')
     def onboard(self, request):
         """Invita a un usuario o crea un trabajador anónimo."""

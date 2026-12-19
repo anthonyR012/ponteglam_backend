@@ -4,7 +4,8 @@ from datetime import timedelta
 from django.db import models
 from django.utils import timezone
 from services.managers import (
-    AppointmentManager, ServiceCategoryManager, ServiceManager
+    AppointmentManager, AppointmentServiceManager, ServiceCategoryManager,
+    ServiceManager
 )
 
 # Local Modules
@@ -237,11 +238,6 @@ class Appointment(MixinAudit):
     def client_can_cancel(self):
         return self.status in (self.STATUS_PENDING, self.STATUS_ACTIVE)
 
-    def cash_received(self):
-        return self.transactions.filter(
-            type='payment', status='completed'
-        ).exists()
-
     def is_assigned_to(self, user):
         return bool(user and user.is_authenticated) and self.appointment_service.filter(
             worker__user=user
@@ -288,13 +284,6 @@ class Appointment(MixinAudit):
     def supplier_can_cancel(self, user):
         return self.supplier_cancel_block_reason(user) is None
 
-    def can_confirm_cash(self, user):
-        return (
-            self.payment_method == self.PAYMENT_CASH
-            and self.status in (self.STATUS_ACTIVE, self.STATUS_COMPLETED)
-            and not self.cash_received()
-            and self.is_assigned_to(user)
-        )
 
 
 class AppointmentService(MixinAudit):
@@ -312,6 +301,8 @@ class AppointmentService(MixinAudit):
     )
     start_time = models.DateTimeField()
     end_time = models.DateTimeField()
+
+    objects = AppointmentServiceManager()
 
 
 class TimeConfigurationService(MixinAudit):

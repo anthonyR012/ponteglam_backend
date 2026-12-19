@@ -143,42 +143,11 @@ class ConfirmCashTests(TestCase):
         self.assertEqual(appointment.transactions.count(), 0)
         self.assertTrue(appointment.traceability.filter(new_state='active').exists())
 
-    def test_active_registers_cash_without_changing_status(self):
-        appointment = make_appointment(self.user, self.worker, self.service, 'active')
-        before = self.client_api.get(
-            '/services/api/supplier-appointments/',
-            {'service_id': self.service.id},
-        ).json()['success'][0]
-        self.assertTrue(before['can_confirm_cash'])
-
-        response = self._confirm(appointment)
-        self.assertEqual(response.status_code, 200, response.content)
-        appointment.refresh_from_db()
-        self.assertEqual(appointment.status, 'active')
-        payment = appointment.transactions.get()
-        self.assertEqual(payment.type, transaction_models.Transaction.TYPE_PAYMENT)
-        self.assertEqual(payment.status, 'completed')
-        self.assertEqual(payment.amount, appointment.price)
-        body = response.json()['success']
-        self.assertTrue(body['cash_received'])
-        self.assertFalse(body['can_confirm_cash'])
-
-    def test_completed_registers_cash(self):
-        appointment = make_appointment(self.user, self.worker, self.service, 'completed')
-        response = self._confirm(appointment)
-        self.assertEqual(response.status_code, 200)
-        appointment.refresh_from_db()
-        self.assertEqual(appointment.status, 'completed')
-        self.assertEqual(appointment.transactions.count(), 1)
-
-    def test_idempotent(self):
-        appointment = make_appointment(self.user, self.worker, self.service, 'completed')
-        self.assertEqual(self._confirm(appointment).status_code, 200)
-        self.assertEqual(self._confirm(appointment).status_code, 200)
-        self.assertEqual(appointment.transactions.count(), 1)
-        self.assertEqual(
-            appointment.traceability.filter(change_reason='Pago en efectivo recibido').count(), 1
-        )
+    def test_active_and_completed_cannot_be_confirmed_again(self):
+        for status in ('active', 'completed'):
+            appointment = make_appointment(self.user, self.worker, self.service, status)
+            self.assertEqual(self._confirm(appointment).status_code, 400)
+            self.assertEqual(appointment.transactions.count(), 0)
 
     def test_card_payment_rejected(self):
         appointment = make_appointment(
@@ -207,15 +176,9 @@ class ConfirmCashTests(TestCase):
         api.force_authenticate(self.user)
         self.assertEqual(self._confirm(appointment, api).status_code, 403)
 
-    def test_client_never_sees_can_confirm_cash(self):
-        make_appointment(self.user, self.worker, self.service, 'active')
-        api = APIClient()
-        api.force_authenticate(self.user)
-        row = api.get('/services/api/list-appointments/', {'filter': 'upcoming'}).json()['success'][0]
-        self.assertFalse(row['can_confirm_cash'])
 
 
-class CashButtonVisibilityTests(TestCase):
+class CashPaymentIsNotTrackedTests(TestCase):
 
     def setUp(self):
         self.client_user = User.objects.create_user(username='cliente', password='x')
@@ -241,9 +204,6 @@ class CashButtonVisibilityTests(TestCase):
         response = api.get('/services/api/supplier-appointments/', {'service_id': self.service.id})
         self.assertEqual(response.status_code, 404)
 
-    def test_owner_who_is_not_the_worker_does_not_see_button(self):
-        self.assertFalse(self._supplier_row(self.owner)['can_confirm_cash'])
-
     def test_owner_confirm_is_rejected_with_server_message(self):
         api = APIClient()
         api.force_authenticate(self.owner)
@@ -251,22 +211,6 @@ class CashButtonVisibilityTests(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()['error'], 'No tienes un perfil de trabajador.')
         self.assertEqual(self.appointment.transactions.count(), 0)
-
-    def test_worker_who_owns_the_service_sees_button(self):
-        self.service.created_by_user_id = self.worker_user.id
-        self.service.save()
-        self.assertTrue(self._supplier_row(self.worker_user)['can_confirm_cash'])
-
-    def test_other_worker_of_same_owner_does_not_see_button(self):
-        other_user = User.objects.create_user(username='otro_trabajador', password='x')
-        Worker.objects.create(user=other_user, created_by_user_id=self.owner.id)
-        self.assertFalse(models.Appointment.objects.get(pk=self.appointment.pk).can_confirm_cash(other_user))
-        self.assertTrue(self.appointment.can_confirm_cash(self.worker_user))
-
-    def test_serializer_without_request_never_offers_button(self):
-        from services.api.serializers import AppointmentDetailSerializer
-        data = AppointmentDetailSerializer(self.appointment, context={'as_supplier': True}).data
-        self.assertFalse(data['can_confirm_cash'])
 
     def test_anonymous_user_not_assigned(self):
         from django.contrib.auth.models import AnonymousUser
@@ -313,7 +257,7 @@ class OverdueSweeperTests(TestCase):
             appointment.refresh_from_db()
             self.assertEqual(appointment.status, expected)
 
-    def test_rating_and_cash_notifications_created_once(self):
+    def test_rating_notification_created_once_and_worker_is_not_asked_for_cash(self):
         appointment = self._overdue()
         with mock.patch.object(notification_tasks, '_send_push_to_user'):
             notification_tasks.complete_overdue_appointments()
@@ -322,8 +266,8 @@ class OverdueSweeperTests(TestCase):
         self.assertEqual(
             UserNotification.objects.filter(user=self.user, notification__title__startswith='¿Cómo').count(), 1
         )
-        self.assertEqual(
-            UserNotification.objects.filter(user=self.worker_user, notification__title__startswith='Confirma').count(), 1
+        self.assertFalse(
+            UserNotification.objects.filter(user=self.worker_user, notification__title__startswith='Confirma').exists()
         )
 
     def test_manager_query(self):
@@ -430,3 +374,52 @@ class ConcurrentBookingTests(TransactionTestCase):
 
         self.assertEqual(sorted(codes), [201, 400, 400, 400], codes)
         self.assertEqual(models.AppointmentService.objects.filter(worker=worker).count(), 1)
+
+
+class SupplierAppointmentRowTests(TestCase):
+
+    def setUp(self):
+        self.client_user = User.objects.create_user(
+            username='cliente', password='x', full_name='Ana Cliente'
+        )
+        self.owner = User.objects.create_user(username='dueno', password='x')
+        self.worker_user = User.objects.create_user(
+            username='trabajador', password='x', full_name='Anthony Trabajador'
+        )
+        self.worker = Worker.objects.create(user=self.worker_user, created_by_user_id=self.owner.id)
+        self.anonymous_worker = Worker.objects.create(name='Sin usuario', created_by_user_id=self.owner.id)
+        self.service = models.Service.objects.create(
+            name='Corte', description='Corte', confirmation_in=5, remember_in=30,
+            only_home_service=False, price=50000, created_by_user_id=self.owner.id,
+        )
+
+    def _rows(self, user):
+        api = APIClient()
+        api.force_authenticate(user)
+        response = api.get('/services/api/supplier-appointments/', {'service_id': self.service.id})
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()['success']
+
+    def test_supplier_sees_client_and_worker_names(self):
+        make_appointment(self.client_user, self.worker, self.service, 'active')
+
+        row = self._rows(self.owner)[0]
+
+        self.assertEqual(row['client_name'], 'Ana Cliente')
+        self.assertEqual(row['appointment_services'][0]['worker_name'], 'Anthony Trabajador')
+
+    def test_anonymous_worker_keeps_its_name(self):
+        make_appointment(self.client_user, self.anonymous_worker, self.service, 'active')
+
+        row = self._rows(self.owner)[0]
+
+        self.assertEqual(row['appointment_services'][0]['worker_name'], 'Sin usuario')
+
+    def test_client_list_does_not_expose_client_name(self):
+        make_appointment(self.client_user, self.worker, self.service, 'active')
+        api = APIClient()
+        api.force_authenticate(self.client_user)
+
+        row = api.get('/services/api/list-appointments/', {'filter': 'upcoming'}).json()['success'][0]
+
+        self.assertIsNone(row['client_name'])

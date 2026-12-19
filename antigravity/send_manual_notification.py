@@ -51,7 +51,7 @@ def send_notification():
     parser.add_argument(
         "--action",
         type=str,
-        choices=["history", "supplier_appointments", "confirm_cash"],
+        choices=["history", "supplier_appointments"],
         help="Acción/Destino para la redirección de la push notification.",
     )
     parser.add_argument(

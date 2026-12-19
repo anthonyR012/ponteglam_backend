@@ -51,7 +51,6 @@ El app lee `data['go_to'] ?? data['action']` (`lib/core/navigation/notification_
 |---|---|---|
 | `history`, `client_appointments`, `appointment_detail` | Historial / detalle de cita del cliente | `appointment_id`, opcional `prompt_rating: 'true'` abre la calificación |
 | `supplier_appointments` | Agenda del proveedor | `appointment_id` |
-| `confirm_cash` | **No está manejado en el app**: el push llega pero no navega. Si se usa, agregar el caso en el app | `appointment_id` |
 
 Un `go_to` nuevo requiere cambiar el app en los tres archivos anteriores; un valor desconocido no navega (a propósito, para evitar crashes).
 

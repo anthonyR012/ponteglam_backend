@@ -408,7 +408,7 @@ class AppointmentServiceSummarySerializer(serializers.ModelSerializer):
     def get_worker_name(self, obj):
         if obj.worker and obj.worker.user:
             return obj.worker.user.full_name or obj.worker.user.username
-        return None
+        return obj.worker.name if obj.worker else None
 
     def get_service_image(self, obj):
         request = self.context.get('request')
@@ -454,9 +454,8 @@ class AppointmentListSerializer(serializers.ModelSerializer):
     traceability = TraceabilityAppointmentSerializer(
         many=True, read_only=True
     )
+    client_name = serializers.SerializerMethodField()
     can_cancel = serializers.SerializerMethodField()
-    cash_received = serializers.SerializerMethodField()
-    can_confirm_cash = serializers.SerializerMethodField()
     can_reschedule = serializers.SerializerMethodField()
     reschedule_message = serializers.SerializerMethodField()
 
@@ -467,8 +466,13 @@ class AppointmentListSerializer(serializers.ModelSerializer):
             'cancellation_reason', 'cancelled_by', 'refund_pending', 'state_description',
             'payment_method', 'is_home_service', 'home_address',
             'appointment_services', 'addons', 'traceability', 'can_cancel', 'can_reschedule', 'reschedule_message',
-            'cash_received', 'can_confirm_cash',
+            'client_name',
         ]
+
+    def get_client_name(self, obj):
+        if not self.context.get('as_supplier', False) or not obj.user:
+            return None
+        return obj.user.full_name or obj.user.email or obj.user.username
 
     def get_state_description(self, obj):
         return obj.status_description()
@@ -478,16 +482,6 @@ class AppointmentListSerializer(serializers.ModelSerializer):
             request = self.context.get('request')
             return obj.supplier_can_cancel(getattr(request, 'user', None))
         return obj.client_can_cancel()
-
-    def get_cash_received(self, obj):
-        return obj.cash_received()
-
-    def get_can_confirm_cash(self, obj):
-        request = self.context.get('request')
-        return (
-            self.context.get('as_supplier', False)
-            and obj.can_confirm_cash(getattr(request, 'user', None))
-        )
 
     def get_can_reschedule(self, obj):
         return obj.reschedule_block_reason(
@@ -511,8 +505,6 @@ class AppointmentDetailSerializer(serializers.ModelSerializer):
     )
     state_description = serializers.SerializerMethodField()
     can_cancel = serializers.SerializerMethodField()
-    cash_received = serializers.SerializerMethodField()
-    can_confirm_cash = serializers.SerializerMethodField()
     can_reschedule = serializers.SerializerMethodField()
     can_review = serializers.SerializerMethodField()
     reschedule_message = serializers.SerializerMethodField()
@@ -537,7 +529,6 @@ class AppointmentDetailSerializer(serializers.ModelSerializer):
             'state_description', 'can_cancel', 'can_reschedule', 'can_review',
             'reschedule_message', 'cancellation_fee_info', 'payment_method', 'is_home_service', 'home_address',
             'appointment_services', 'addons', 'traceability',
-            'cash_received', 'can_confirm_cash',
         ]
 
     def get_state_description(self, obj):
@@ -548,16 +539,6 @@ class AppointmentDetailSerializer(serializers.ModelSerializer):
             request = self.context.get('request')
             return obj.supplier_can_cancel(getattr(request, 'user', None))
         return obj.client_can_cancel()
-
-    def get_cash_received(self, obj):
-        return obj.cash_received()
-
-    def get_can_confirm_cash(self, obj):
-        request = self.context.get('request')
-        return (
-            self.context.get('as_supplier', False)
-            and obj.can_confirm_cash(getattr(request, 'user', None))
-        )
 
     def get_cancellation_fee_info(self, obj):
         if obj.status == models.Appointment.STATUS_CANCELLED:

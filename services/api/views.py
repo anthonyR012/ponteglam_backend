@@ -766,7 +766,7 @@ def _schedule_time_based_tasks(
 
 
 class ConfirmCashAppointment(viewsets.ViewSet):
-    """Permite al trabajador confirmar una cita en efectivo pendiente o registrar el efectivo recibido."""
+    """Permite al trabajador confirmar una cita en efectivo pendiente."""
 
     authentication_classes = [TokenAuthentication]
     permission_classes = [IsAuthenticated]
@@ -797,15 +797,9 @@ class ConfirmCashAppointment(viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        if appointment.status in (
-            models.Appointment.STATUS_ACTIVE,
-            models.Appointment.STATUS_COMPLETED,
-        ):
-            return self._register_cash_received(request, appointment)
-
         if appointment.status != models.Appointment.STATUS_PENDING:
             return Response(
-                {'error': 'No se puede confirmar una cita cancelada.'},
+                {'error': 'Solo se pueden confirmar citas pendientes.'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -835,30 +829,6 @@ class ConfirmCashAppointment(viewsets.ViewSet):
             notification_tasks.push_appointment_confirmed_to_client.delay(
                 appointment_id=appointment.id,
                 client_user_id=appointment.user_id,
-            )
-
-        serializer = serializers.AppointmentDetailSerializer(
-            appointment, context={'request': request, 'as_supplier': True}
-        )
-        return Response({'success': serializer.data}, status=status.HTTP_200_OK)
-
-    @transaction.atomic
-    def _register_cash_received(self, request: Request, appointment):
-        if not appointment.cash_received():
-            transaction_models.Transaction.objects.create(
-                appointment=appointment,
-                type=transaction_models.Transaction.TYPE_PAYMENT,
-                amount=appointment.price,
-                status='completed',
-                metadata={'method': models.Appointment.PAYMENT_CASH},
-                created_by_user_id=request.user.id,
-            )
-            models.TraceabilityAppointment.objects.create(
-                appointment=appointment,
-                previous_state=appointment.status,
-                new_state=appointment.status,
-                change_reason='Pago en efectivo recibido',
-                created_by_user_id=request.user.id,
             )
 
         serializer = serializers.AppointmentDetailSerializer(
@@ -1069,7 +1039,7 @@ class SupplierServiceAppointmentsViewSet(viewsets.ViewSet):
         appointments = models.Appointment.objects.filter(
             appointment_service__service_id=service_id,
             status__in=statuses
-        ).prefetch_related('appointment_service', 'traceability').order_by('-confirmation_in').distinct()
+        ).select_related('user').prefetch_related('appointment_service', 'traceability').order_by('-confirmation_in').distinct()
 
         serializer = serializers.AppointmentListSerializer(
             appointments, many=True, context={'request': request, 'as_supplier': True}

@@ -51,6 +51,19 @@ class AppointmentManager(models.Manager):
         ).distinct()
 
 
+class AppointmentServiceManager(models.Manager):
+
+    def open_for_worker(self, worker):
+        """Servicios del trabajador en citas pendientes o activas que aún no terminan."""
+        return self.get_queryset().filter(
+            worker=worker,
+            appointment__status__in=['pending', 'active'],
+            end_time__gt=timezone.now(),
+        ).select_related(
+            'appointment', 'appointment__user', 'service'
+        ).order_by('start_time')
+
+
 class ServiceQuerySet(models.QuerySet):
 
     def search(self, text: str):

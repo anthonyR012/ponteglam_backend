@@ -101,6 +101,26 @@ class AvailableDateWithSlotsSerializer(serializers.Serializer):
     slots = AvailableSlotSerializer(many=True)
 
 
+class WorkerAppointmentSerializer(serializers.ModelSerializer):
+    appointment_id = serializers.IntegerField(source='appointment.id', read_only=True)
+    service_name = serializers.CharField(source='service.name', read_only=True)
+    client_name = serializers.SerializerMethodField()
+    status = serializers.CharField(source='appointment.status', read_only=True)
+    start_time = serializers.DateTimeField(format=_DT_FORMAT, read_only=True)
+    end_time = serializers.DateTimeField(format=_DT_FORMAT, read_only=True)
+
+    class Meta:
+        model = AppointmentService
+        fields = [
+            'appointment_id', 'service_name', 'client_name', 'status',
+            'start_time', 'end_time'
+        ]
+
+    def get_client_name(self, obj):
+        user = obj.appointment.user
+        return user.full_name or user.email
+
+
 class ScheduledAppointmentSerializer(serializers.ModelSerializer):
     appointment_id = serializers.IntegerField(source='appointment.id', read_only=True)
     service_id = serializers.IntegerField(source='service.id', read_only=True)
